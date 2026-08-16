@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cargadores EV Universal</title>
+
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f3f5f7;
+    color: #222;
+}
+
+header {
+    background: #0b7a3b;
+    color: white;
+    padding: 18px 15px;
+    text-align: center;
+}
+
+header h1 {
+    margin: 0;
+    font-size: 24px;
+}
+
+header p {
+    margin: 6px 0 0;
+    font-size: 14px;
+}
+
+.controls {
+    background: white;
+    padding: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.15);
+    position: relative;
+    z-index: 1000;
+}
+
+button, select {
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    font-size: 16px;
+}
+
+button {
+    background: #0b7a3b;
+    color: white;
+    border: none;
+    font-weight: bold;
+}
+
+button:active {
+    transform: scale(.98);
+}
+
+#map {
+    height: 62vh;
+    width: 100%;
+}
+
+#status {
+    text-align: center;
+    padding: 10px;
+    background: white;
+    font-size: 14px;
+}
+
+.info {
+    background: white;
+    padding: 15px;
+}
+
+.info h2 {
+    margin-top: 0;
+    font-size: 19px;
+}
+
+.leaflet-popup-content {
+    font-size: 14px;
+}
+
+.type2 {
+    color: #087f3d;
+    font-weight: bold;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>⚡ Cargadores EV Universal</h1>
+    <p>Encuentra cargadores para coches eléctricos de cualquier compañía</p>
+</header>
+
+<div class="controls">
+
+    <button onclick="buscarCargadores()">
+        📍 Buscar cargadores cerca de mí
+    </button>
+
+    <select id="radio">
+        <option value="2000">Radio: 2 km</option>
+        <option value="5000" selected>Radio: 5 km</option>
+        <option value="10000">Radio: 10 km</option>
+        <option value="25000">Radio: 25 km</option>
+        <option value="50000">Radio: 50 km</option>
+    </select>
+
+    <select id="filtro">
+        <option value="todos">Todos los cargadores</option>
+        <option value="type2">Tipo 2</option>
+        <option value="ccs">CCS</option>
+        <option value="chademo">CHAdeMO</option>
+    </select>
+
+</div>
+
+<div id="status">
+    Pulsa "Buscar cargadores cerca de mí".
+</div>
+
+<div id="map"></div>
+
+<div class="info">
+    <h2>🔌 ¿Qué encontrarás?</h2>
+    <p>
+        La aplicación busca puntos de recarga públicos próximos a tu
+        ubicación y muestra información disponible sobre conectores,
+        potencia y operador.
+    </p>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+let map = L.map('map').setView([39.4699, -0.3763], 12);
+
+L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+        attribution: '&copy; OpenStreetMap contributors'
+    }
+).addTo(map);
+
+let markers = [];
+let userMarker = null;
+
+function limpiarMarcadores() {
+    markers.forEach(marker => map.removeLayer(marker));
+    markers = [];
+}
+
+function buscarCargadores() {
+
+    if (!navigator.geolocation) {
+        alert("Tu navegador no permite obtener tu ubicación.");
+        return;
+    }
+
+    document.getElementById("status").innerHTML =
+        "📡 Obteniendo tu ubicación...";
+
+    navigator.geolocation.getCurrentPosition(
+        posicionUsuario,
+        errorUbicacion,
+        {
+            enableHighAccuracy: true,
+            timeout: 15000
+        }
+    );
+}
+
+function posicionUsuario(position) {
+
+    const lat = position.coords.latitude;
+    const lon = position.coords.longitude;
+
+    map.setView([lat, lon], 14);
+
+    if (userMarker) {
+        map.removeLayer(userMarker);
+    }
+
+    userMarker = L.marker([lat, lon])
+        .addTo(map)
+        .bindPopup("<b>📍 Tu ubicación</b>")
+        .openPopup();
+
+    cargarPuntos(lat, lon);
+}
+
+async function cargarPuntos(lat, lon) {
+
+    limpiarMarcadores();
+
+    const radio = document.getElementById("radio").value;
+
+    document.getElementById("status").innerHTML =
+        "🔎 Buscando cargadores...";
+
+    const query = `
+    [out:json][timeout:25];
+
+    (
+      node["amenity"="charging_station"]
+        (around:${radio},${lat},${lon});
+
+      way["amenity"="charging_station"]
+        (around:${radio},${lat},${lon});
+
+      relation["amenity"="charging_station"]
+        (around:${radio},${lat},${lon});
+    );
+
+    out center tags;
+    `;
+
+    try {
+
+        const respuesta = await fetch(
+            "https://overpass-api.de/api/interpreter",
+            {
+                method: "POST",
+                body: query
+            }
+        );
+
+        const datos = await respuesta.json();
+
+        mostrarCargadores(datos.elements);
+
+    } catch (error) {
+
+        console.error(error);
+
+        document.getElementById("status").innerHTML =
+            "❌ No se han podido cargar los cargadores. Inténtalo de nuevo.";
+    }
+}
+
+function mostrarCargadores(puntos) {
+
+    const filtro = document.getElementById("filtro").value;
+
+    let encontrados = 0;
+
+    puntos.forEach(punto => {
+
+        const tags = punto.tags || {};
+
+        let lat = punto.lat;
+        let lon = punto.lon;
+
+        if (punto.center) {
+            lat = punto.center.lat;
+            lon = punto.center.lon;
+        }
+
+        if (!lat || !lon) return;
+
+        const texto = JSON.stringify(tags).toLowerCase();
+
+        if (filtro === "type2" &&
+            !texto.includes("type2") &&
+            !texto.includes("type 2")) {
+            return;
+        }
+
+        if (filtro === "ccs" &&
+            !texto.includes("ccs")) {
+            return;
+        }
+
+        if (filtro === "chademo" &&
+            !texto.includes("chademo")) {
+            return;
+        }
+
+        encontrados++;
+
+        const nombre =
+            tags.name ||
+            tags.operator ||
+            "Punto de recarga";
+
+        const operador =
+            tags.operator ||
+            "Operador no indicado";
+
+        const capacidad =
+            tags.capacity ||
+            "No indicada";
+
+        const sockets =
+            tags["socket:type2"] ||
+            tags["socket:type2:output"] ||
+            "";
+
+        const potencia =
+            tags["socket:type2:output"] ||
+            tags["charging_station:output"] ||
+            "No indicada";
+
+        let conectores = [];
+
+        Object.keys(tags).forEach(key => {
+
+            if (
+                key.toLowerCase().includes("socket") ||
+                key.toLowerCase().includes("connector")
+            ) {
+                conectores.push(
+                    key + ": " + tags[key]
+                );
+            }
+
+        });
+
+        let html = `
+            <b>⚡ ${nombre}</b><br><br>
+
+            <b>Operador:</b> ${operador}<br>
+
+            <b>Plazas:</b> ${capacidad}<br>
+
+            <b>Potencia:</b> ${potencia}<br>
+        `;
+
+        if (conectores.length > 0) {
+
+            html += `
+                <br>
+                <b>🔌 Conectores:</b><br>
+                ${conectores.join("<br>")}
+            `;
+        }
+
+        html += `
+            <br><br>
+            <button
+                onclick="irA(${lat},${lon})"
+                style="
+                    background:#0b7a3b;
+                    color:white;
+                    border:0;
+                    padding:8px;
+                    border-radius:6px;
+                    width:100%;
+                ">
+                🧭 Cómo llegar
+            </button>
+        `;
+
+        const marker = L.marker([lat, lon])
+            .addTo(map)
+            .bindPopup(html);
+
+        markers.push(marker);
+    });
+
+    document.getElementById("status").innerHTML =
+        "⚡ Cargadores encontrados: <b>" + encontrados + "</b>";
+}
+
+function irA(lat, lon) {
+
+    const url =
+        "https://www.google.com/maps/dir/?api=1&destination=" +
+        lat + "," + lon;
+
+    window.open(url, "_blank");
+}
+
+function errorUbicacion(error) {
+
+    let mensaje =
+        "No hemos podido obtener tu ubicación.";
+
+    if (error.code === 1) {
+        mensaje =
+            "Has denegado el permiso de ubicación. Actívalo en el navegador.";
+    }
+
+    document.getElementById("status").innerHTML =
+        "❌ " + mensaje;
+}
+
+document.getElementById("filtro").addEventListener(
+    "change",
+    function() {
+
+        if (userMarker) {
+
+            const posicion =
+                userMarker.getLatLng();
+
+            cargarPuntos(
+                posicion.lat,
+                posicion.lng
+            );
+        }
+    }
+);
+
+</script>
+
+</body>
+</html>
